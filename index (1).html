@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Phone alignment gauge</title>
+<meta name="claude:search" content="A DIY wheel alignment gauge that uses a phone's motion sensors with a wheel jig. Measure camber and total toe, and test how steady the phone's sensors are.">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Semi+Condensed:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#e4e7ec;--ink:#17202e;--dye:#1f3f99;--on:#fff;--line:#aab2c0;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#161b24;--ink:#e6eaf2;--dye:#3459c4;--line:#465064}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#161b24;--ink:#e6eaf2;--dye:#3459c4;--line:#465064}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Barlow,sans-serif}
+main{max-width:30rem;margin:auto;padding:1rem}
+h1,h2{font-family:'Barlow Semi Condensed',sans-serif;margin:.5rem 0}
+.read{background:var(--dye);color:var(--on);padding:1rem;border-radius:4px;text-align:right}
+.read b{display:block;font:600 4rem/1 'Barlow Semi Condensed',sans-serif;font-variant-numeric:tabular-nums}
+section{border-top:2px solid var(--line);margin-top:1.25rem;padding-top:.5rem}
+button,input{font:inherit;padding:.7rem 1rem;border-radius:4px;border:2px solid var(--dye);background:transparent;color:var(--ink);margin:.25rem .25rem .25rem 0}
+button{font-weight:600}input{width:6rem}
+.go{background:var(--dye);color:var(--on)}
+output{display:block;font-weight:600;min-height:1.45em}
+</style></head><body><main>
+<h1>Phone alignment gauge</h1>
+<div class="read"><b id="live">--</b><span id="status">Sensors are off</span></div>
+<button class="go" id="start">Turn on sensors</button>
+<section><h2>Camber</h2>
+<p>Stand the phone upright in the jig, screen facing away from the wheel. Zero on a surface you’ve checked as plumb, then measure the wheel.</p>
+<button id="zero">Zero on plumb</button><button class="go" id="cam">Measure camber</button>
+<output id="camOut"></output></section>
+<section><h2>Total toe</h2>
+<p>Lay the phone flat, screen up, on the jig’s shelf, top toward the front of the car on the left wheel. Then move the jig to the right wheel, then back to the left. Keep the steering wheel still.</p>
+<label>Tire diameter (in) <input id="dia" type="number" inputmode="decimal" value="26"></label><br>
+<button class="go" id="toe">Capture left wheel</button><button id="reset">Start over</button>
+<output id="toeOut"></output></section>
+<section><h2>Sensor check</h2>
+<p>Set the phone flat on a table and don’t touch it for 30 seconds.</p>
+<button id="test">Run drift test</button><output id="testOut"></output></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const ios=/iPhone|iPad|iPod/.test(navigator.userAgent);
+let tilt=null,yaw=null,zero=0,shots=[],busy=false;
+function onMotion(e){const g=e.accelerationIncludingGravity;if(!g||g.z==null)return;
+ const m=Math.hypot(g.x,g.y,g.z);if(!m)return;
+ const t=-Math.asin((ios?-g.z:g.z)/m)*180/Math.PI;
+ tilt=tilt==null?t:tilt+.15*(t-tilt);
+ $('live').textContent=(tilt-zero).toFixed(2)+'°';$('status').textContent='Live camber angle';}
+function onOrient(e){if(e.alpha!=null)yaw=e.alpha;}
+$('start').onclick=async()=>{try{
+ const asks=[window.DeviceMotionEvent,window.DeviceOrientationEvent].filter(E=>E&&E.requestPermission).map(E=>E.requestPermission());
+ if((await Promise.all(asks)).some(r=>r!=='granted'))throw new Error('permission not granted');
+ addEventListener('devicemotion',onMotion);addEventListener('deviceorientation',onOrient);
+ $('status').textContent='Waiting for sensors';
+ setTimeout(()=>{if(tilt==null)$('status').textContent='No sensor data. This viewer or browser may be blocking it.'},2000);
+}catch(x){$('status').textContent='Sensor access failed: '+x.message+(window.top!==window?' (running inside a viewer)':'')}};
+const wrap=a=>((a+540)%360)-180;
+function average(get,out,circular){return new Promise(res=>{
+ if(busy)return;
+ if(get()==null){out.textContent='Turn on sensors first.';return}
+ busy=true;out.textContent='Hold still…';
+ const first=get();let sum=0,n=0;
+ const t=setInterval(()=>{sum+=circular?wrap(get()-first):get()-first;
+  if(++n===40){clearInterval(t);busy=false;res(first+sum/n)}},50);});}
+$('zero').onclick=async()=>{zero=await average(()=>tilt,$('camOut'));$('camOut').textContent='Zeroed.'};
+$('cam').onclick=async()=>{const v=await average(()=>tilt,$('camOut'));$('camOut').textContent='Camber: '+(v-zero).toFixed(2)+'°'};
+const steps=['Capture left wheel','Capture right wheel','Recheck left wheel'];
+$('toe').onclick=async()=>{if(shots.length>2)shots=[];
+ const v=await average(()=>yaw,$('toeOut'),true);shots.push(v);
+ $('toe').textContent=steps[shots.length%3];
+ if(shots.length<3){$('toeOut').textContent='Captured. Move the jig.';return}
+ const [a,b,c]=shots,drift=wrap(c-a),toe=wrap(b-a-drift/2-180);
+ const inch=(+$('dia').value||0)*Math.sin(toe*Math.PI/180);
+ $('toeOut').textContent=Math.abs(drift)>.3?'Drift was '+drift.toFixed(2)+'°. Too much, so run it again.':
+  'Total '+(toe>=0?'toe-in ':'toe-out ')+Math.abs(toe).toFixed(2)+'° ('+Math.abs(inch).toFixed(3)+' in). Drift '+drift.toFixed(2)+'°.';};
+$('reset').onclick=()=>{shots=[];$('toe').textContent=steps[0];$('toeOut').textContent=''};
+$('test').onclick=()=>{if(yaw==null){$('testOut').textContent='Turn on sensors first.';return}
+ const a=yaw;$('testOut').textContent='Testing. Hands off for 30 seconds.';
+ setTimeout(()=>{const d=Math.abs(wrap(yaw-a));
+  $('testOut').textContent='Drifted '+d.toFixed(2)+'°. '+(d<.05?'Good enough to try toe.':'Too much for toe. Use strings, and use the phone for camber.')},30000);};
+</script></body></html>
